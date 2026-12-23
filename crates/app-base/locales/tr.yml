@@ -2750,7 +2750,9 @@ errors:
     database: "veritabanı hatası: %{error}"
     data_directory: "%{path} veri klasörü oluşturulamıyor: %{error}"
     no_data_directory: kullanılabilir platform veri klasörü yok
-    schema_too_new: veritabanı şema sürümü %{found}, bu derlemenin desteklediğinden (%{supported}) daha yeni
+    schema_too_new: "%{name} veritabanı şema sürümü %{found}, bu derlemenin desteklediğinden (%{supported}) daha yeni"
+    clear_cache_warning: "Bu önbelleği temizlemek, bu cihazdaki önbelleğe alınmış sohbetleri, taslakları ve uygulama ayarlarını kaldırır. Teams mesajları hesabınızda kalır ve yeniden eşitlenir.\n%{path}"
+    clear_cache_action: Temizle
     image_files: "resim dosyası önbelleği: %{error}"
     google_credentials: işletim sistemi anahtar zincirindeki Google Takvim kimlik bilgilerine erişilemiyor
     poisoned: veritabanı kilidi bozuldu

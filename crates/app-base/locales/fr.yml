@@ -2750,7 +2750,9 @@ errors:
     database: "erreur de base de données : %{error}"
     data_directory: "impossible de créer le dossier de données %{path} : %{error}"
     no_data_directory: "aucun dossier de données de la plateforme disponible"
-    schema_too_new: "la version %{found} du schéma de la base de données est plus récente que celle prise en charge par cette version (%{supported})"
+    schema_too_new: "la version %{found} du schéma de la base de données de %{name} est plus récente que celle prise en charge par cette version (%{supported})"
+    clear_cache_warning: "Effacer ce cache supprimera de cet appareil les conversations mises en cache, les brouillons et les paramètres de l’application. Les messages Teams restent dans votre compte et seront resynchronisés.\n%{path}"
+    clear_cache_action: Effacer
     image_files: "cache des fichiers image : %{error}"
     google_credentials: "impossible d'accéder aux identifiants Google Agenda dans le trousseau du système"
     poisoned: "verrou de la base de données corrompu"

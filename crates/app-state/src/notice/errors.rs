@@ -138,6 +138,7 @@ pub fn describe_store(error: &store::Error) -> String {
         Error::SchemaTooNew { found, supported } => tr_with(
             "errors.store.schema_too_new",
             &[
+                ("name", app_base::APP_NAME),
                 ("found", &found.to_string()),
                 ("supported", &supported.to_string()),
             ],
@@ -265,6 +266,27 @@ pub fn localize_agent_message(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_too_new_uses_the_central_application_name() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        let error = store::Error::SchemaTooNew {
+            found: 43,
+            supported: 42,
+        };
+
+        assert_eq!(
+            describe_store(&error),
+            format!(
+                "{}' database schema version 43 is newer than this build supports (42)",
+                app_base::APP_NAME
+            )
+        );
+        assert_eq!(
+            error.to_string(),
+            "database schema version 43 is newer than this build supports (42)"
+        );
+    }
 
     #[test]
     fn english_text_is_the_display_text() {

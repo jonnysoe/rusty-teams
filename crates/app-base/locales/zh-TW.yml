@@ -2750,7 +2750,9 @@ errors:
     database: "資料庫錯誤：%{error}"
     data_directory: "無法建立資料目錄 %{path}：%{error}"
     no_data_directory: "找不到可用的平台資料目錄"
-    schema_too_new: "資料庫結構版本 %{found} 新於此建置支援的版本 (%{supported})"
+    schema_too_new: "%{name} 資料庫結構版本 %{found} 新於此建置支援的版本 (%{supported})"
+    clear_cache_warning: "清除此快取會移除此裝置上的快取聊天、草稿和應用程式設定。Teams 中的訊息仍會保留在您的帳戶中，並會重新同步。\n%{path}"
+    clear_cache_action: 清除
     image_files: "圖片檔案快取：%{error}"
     google_credentials: "無法從作業系統鑰匙圈存取 Google 日曆憑證"
     poisoned: "資料庫鎖定已損毀"

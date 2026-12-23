@@ -40,9 +40,11 @@ use app_widgets::{
 pub use state::*;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::*;
 use store::Store;
 
@@ -189,6 +191,196 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
     options
 }
 
+type CacheRecoveryChoice = Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>>;
+
+fn answer_cache_recovery(choice: &CacheRecoveryChoice, clear: bool) {
+    let sender = choice
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(sender) = sender {
+        let _ = sender.send(clear);
+    }
+}
+
+struct CacheRecoveryRoot {
+    message: String,
+    detail: String,
+    choice: CacheRecoveryChoice,
+}
+
+impl Render for CacheRecoveryRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let cancel_choice = self.choice.clone();
+        let clear_choice = self.choice.clone();
+        let close_choice = self.choice.clone();
+        let title_bar = TitleBar::new()
+            .close_only_controls()
+            .h(px(views::title_bar::TITLE_BAR_HEIGHT))
+            .border_b_0()
+            .bg(app_base::theme::background())
+            .on_close_window(move |_, window, _| {
+                answer_cache_recovery(&close_choice, false);
+                window.remove_window();
+            })
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(12.))
+                    .items_center()
+                    .child(
+                        img(views::title_bar::app_icon_image(
+                            app_base::appearance::AppIcon::RustyTeams,
+                        ))
+                        .size(px(18.))
+                        .flex_none(),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(app_base::theme::text())
+                            .child(app_base::APP_NAME),
+                    ),
+            );
+
+        div()
+            .size_full()
+            .bg(app_base::theme::surface())
+            .flex()
+            .flex_col()
+            .child(title_bar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .justify_center()
+                    .gap(px(12.))
+                    .px(px(28.))
+                    .py(px(24.))
+                    .text_color(app_base::theme::text())
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.message.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(app_base::theme::text_muted())
+                            .child(self.detail.clone()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_none()
+                    .justify_end()
+                    .gap(px(8.))
+                    .px(px(20.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(app_base::theme::border())
+                    .child(
+                        Button::new("cache-recovery-cancel")
+                            .primary()
+                            .label(app_base::ui_locale::tr("common.cancel"))
+                            .on_click(move |_, _, _| answer_cache_recovery(&cancel_choice, false)),
+                    )
+                    .child(
+                        Button::new("cache-recovery-clear")
+                            .danger()
+                            .label(app_base::ui_locale::tr("errors.store.clear_cache_action"))
+                            .on_click(move |_, _, _| answer_cache_recovery(&clear_choice, true)),
+                    ),
+            )
+    }
+}
+
+fn clear_cache_and_relaunch(path: &std::path::Path) -> Result<(), String> {
+    account_session::clear_incompatible_cache(path)
+        .map_err(|error| format!("could not clear the cache: {error}"))?;
+    let executable =
+        std::env::current_exe().map_err(|error| format!("could not locate the app: {error}"))?;
+    std::process::Command::new(executable)
+        .args(std::env::args_os().skip(1))
+        .env(updater::RELAUNCH_ENV, std::process::id().to_string())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not restart the app: {error}"))
+}
+
+fn confirm_cache_recovery(path: std::path::PathBuf, error: store::Error) -> ! {
+    let locale = app_base::ui_locale::effective_locale(app_base::ui_locale::LocalePreference::Auto);
+    app_base::ui_locale::apply_locale(locale);
+    let message = state::notice::errors::describe_store(&error);
+    let cache_path = path.display().to_string();
+    let detail =
+        app_base::ui_locale::tr_with("errors.store.clear_cache_warning", &[("path", &cache_path)]);
+    let theme_store = Store::open_in_memory().expect("cache recovery theme store");
+    let application = Application::with_platform(gpui_kit::platform::current_platform(false))
+        .with_assets(app_base::assets::AppAssets);
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        theme::load_fonts(cx);
+        active_appearance::install(&theme_store, cx);
+        active_appearance::watch_theme_files(cx);
+        theme::apply(cx);
+
+        let (choice_sender, choice_receiver) = tokio::sync::oneshot::channel();
+        let choice = Arc::new(Mutex::new(Some(choice_sender)));
+        let mut options = views::title_bar::window_options();
+        options.window_bounds = Some(WindowBounds::centered(size(px(560.), px(320.)), cx));
+        options.is_resizable = false;
+        options.is_minimizable = false;
+        options.app_id = Some(
+            ::store::account::process()
+                .scoped(LINUX_APP_ID)
+                .into_owned(),
+        );
+        if let Some(titlebar) = options.titlebar.as_mut() {
+            titlebar.title = Some(app_base::app_name().into());
+        }
+        let root_choice = choice.clone();
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let close_choice = root_choice.clone();
+            window.on_window_should_close(cx, move |_, _| {
+                answer_cache_recovery(&close_choice, false);
+                true
+            });
+            cx.new(|_| CacheRecoveryRoot {
+                message,
+                detail,
+                choice: root_choice,
+            })
+        });
+        match opened {
+            Ok(_) => {}
+            Err(error) => {
+                app_base::diagnostics::record(format!(
+                    "cache recovery prompt could not open: {error}"
+                ));
+                std::process::exit(1);
+            }
+        };
+        cx.activate(true);
+        cx.spawn(async move |cx| {
+            if choice_receiver.await == Ok(true) {
+                match clear_cache_and_relaunch(&path) {
+                    Ok(()) => app_base::updater::exit_after_grace(),
+                    Err(error) => app_base::diagnostics::record(format!("cache recovery: {error}")),
+                }
+            }
+            let _ = cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+    std::process::exit(0)
+}
+
 fn main() {
     video_player::prepare_locale();
     // Hidden helper modes that run and exit before any app setup or threads start.
@@ -293,7 +485,21 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    let mut session = AccountSession::open(account, &arguments);
+    let mut session = match AccountSession::open(account, &arguments) {
+        Ok(session) => session,
+        Err(error) => {
+            let account_session::CacheOpenError { path, source } = error;
+            match source {
+                error @ store::Error::SchemaTooNew { .. } => confirm_cache_recovery(path, error),
+                error => {
+                    app_base::diagnostics::record(format!(
+                        "cache database could not be opened: {error}"
+                    ));
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
     let store = session.store.clone();
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)

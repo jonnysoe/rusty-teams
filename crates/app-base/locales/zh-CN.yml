@@ -2750,7 +2750,9 @@ errors:
     database: "数据库错误：%{error}"
     data_directory: "无法创建数据目录 %{path}：%{error}"
     no_data_directory: "找不到可用的系统数据目录"
-    schema_too_new: "数据库架构版本 %{found} 高于当前应用支持的版本（%{supported}）"
+    schema_too_new: "%{name} 数据库架构版本 %{found} 高于当前应用支持的版本（%{supported}）"
+    clear_cache_warning: "清除此缓存会移除此设备上的缓存聊天、草稿和应用设置。Teams 中的消息仍会保留在你的帐户中，并会重新同步。\n%{path}"
+    clear_cache_action: 清除
     image_files: "图片文件缓存：%{error}"
     google_credentials: "无法访问操作系统密钥环中的 Google 日历凭据"
     poisoned: "数据库锁因异常而失效"

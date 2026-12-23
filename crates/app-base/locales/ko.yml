@@ -2750,7 +2750,9 @@ errors:
     database: "데이터베이스 오류: %{error}"
     data_directory: "데이터 디렉터리 %{path}을(를) 만들 수 없습니다: %{error}"
     no_data_directory: "사용 가능한 플랫폼 데이터 디렉터리가 없습니다"
-    schema_too_new: "데이터베이스 스키마 버전 %{found}은(는) 이 빌드가 지원하는 버전(%{supported})보다 최신입니다"
+    schema_too_new: "%{name} 데이터베이스 스키마 버전 %{found}은(는) 이 빌드가 지원하는 버전(%{supported})보다 최신입니다"
+    clear_cache_warning: "이 캐시를 지우면 이 장치의 캐시된 채팅, 초안 및 앱 설정이 삭제됩니다. Teams 메시지는 계정에 남아 다시 동기화됩니다.\n%{path}"
+    clear_cache_action: 지우기
     image_files: "이미지 파일 캐시: %{error}"
     google_credentials: "OS 키링에서 Google 캘린더 자격 증명에 액세스할 수 없습니다"
     poisoned: "데이터베이스 잠금이 손상되었습니다"

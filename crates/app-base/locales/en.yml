@@ -2750,7 +2750,9 @@ errors:
     database: "database error: %{error}"
     data_directory: "cannot create the data directory %{path}: %{error}"
     no_data_directory: "no platform data directory available"
-    schema_too_new: "database schema version %{found} is newer than this build supports (%{supported})"
+    schema_too_new: "%{name}' database schema version %{found} is newer than this build supports (%{supported})"
+    clear_cache_warning: "Clearing this cache removes cached chats, drafts, and app settings on this device. Messages in Teams stay in your account and will sync again.\n%{path}"
+    clear_cache_action: Clear
     image_files: "image file cache: %{error}"
     google_credentials: "cannot access Google Calendar credentials in the OS keyring"
     poisoned: "database lock poisoned"

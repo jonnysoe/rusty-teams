@@ -31,7 +31,12 @@ pub struct GuestSetup {
 }
 
 impl GuestSetup {
-    fn open_state(&self, org: &Org, home: &Entity<AppState>, cx: &mut App) -> Entity<AppState> {
+    fn open_state(
+        &self,
+        org: &Org,
+        home: &Entity<AppState>,
+        cx: &mut App,
+    ) -> Result<Entity<AppState>, store::Error> {
         let home = home.read(cx);
         let mut orgs = home.orgs.clone();
         let (org_unread, org_sign_in) = (home.org_unread.clone(), home.org_sign_in.clone());
@@ -47,10 +52,10 @@ impl GuestSetup {
                 Some(folder) => folder.join(file),
                 None => account_session::data_path(&self.account, &file),
             };
-            account_session::open_store(&path)
+            account_session::open_store(&path)?
         };
         store.take_app_settings_from(home_store);
-        cx.new(|_| {
+        Ok(cx.new(|_| {
             let mut state = AppState::new(Arc::new(store), self.mode);
             state.account = self.account.clone();
             state.database = self.database.clone();
@@ -73,7 +78,7 @@ impl GuestSetup {
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
             state
-        })
+        }))
     }
 }
 
@@ -201,7 +206,15 @@ impl LoadedOrgs {
         } else if let Some(guest) = self.guests.iter().find(|guest| guest.org.id == org.id) {
             guest.state.clone()
         } else {
-            self.open_guest(org, cx)
+            match self.open_guest(org, cx) {
+                Ok(state) => state,
+                Err(error) => {
+                    self.home.update(cx, |state, cx| {
+                        state.raise_notice(state::notice::short_error(&error), None, cx)
+                    });
+                    return;
+                }
+            }
         };
         // A chat of a guest org that is no longer listed (a notification from before) is not
         // looked up in the home org.
@@ -235,12 +248,16 @@ impl LoadedOrgs {
         cx.notify();
     }
 
-    fn open_guest(&mut self, org: &Org, cx: &mut Context<Self>) -> Entity<AppState> {
+    fn open_guest(
+        &mut self,
+        org: &Org,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<AppState>, store::Error> {
+        let state = self.setup.open_state(org, &self.home, cx)?;
         // Its own sync tells again when it needs a sign-in.
         self.home.update(cx, |state, _| {
             state.org_sign_in.remove(&org.id);
         });
-        let state = self.setup.open_state(org, &self.home, cx);
         if self.setup.mode.demo {
             crate::demo::start_guest_session(&state, cx);
         }
@@ -259,7 +276,7 @@ impl LoadedOrgs {
         self.share_unread(&home, cx);
         self.share_unread(&state, cx);
         self.follow_call(cx);
-        state
+        Ok(state)
     }
 
     /// Starts the sync of every guest org opened before the home org signed in.

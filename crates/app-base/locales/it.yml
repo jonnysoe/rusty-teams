@@ -2750,7 +2750,9 @@ errors:
     database: "errore del database: %{error}"
     data_directory: "impossibile creare la cartella dei dati %{path}: %{error}"
     no_data_directory: nessuna cartella dei dati della piattaforma disponibile
-    schema_too_new: "la versione %{found} dello schema del database è più recente di quella supportata da questa build (%{supported})"
+    schema_too_new: "la versione %{found} dello schema del database di %{name} è più recente di quella supportata da questa build (%{supported})"
+    clear_cache_warning: "Se svuoti questa cache, le chat memorizzate, le bozze e le impostazioni dell’app verranno rimosse da questo dispositivo. I messaggi di Teams resteranno nel tuo account e verranno sincronizzati di nuovo.\n%{path}"
+    clear_cache_action: Svuota
     image_files: "cache dei file immagine: %{error}"
     google_credentials: impossibile accedere alle credenziali di Google Calendar nel portachiavi di sistema
     poisoned: blocco del database danneggiato

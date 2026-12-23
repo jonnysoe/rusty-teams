@@ -2750,7 +2750,9 @@ errors:
     database: "Datenbankfehler: %{error}"
     data_directory: "Das Datenverzeichnis %{path} kann nicht erstellt werden: %{error}"
     no_data_directory: "kein Datenverzeichnis der Plattform verfügbar"
-    schema_too_new: "Die Datenbankschema-Version %{found} ist neuer, als diese Version unterstützt (%{supported})"
+    schema_too_new: "Die Datenbankschema-Version %{found} von %{name} ist neuer, als diese Version unterstützt (%{supported})"
+    clear_cache_warning: "Wenn du diesen Cache leerst, werden zwischengespeicherte Chats, Entwürfe und App-Einstellungen auf diesem Gerät entfernt. Nachrichten in Teams bleiben in deinem Konto und werden erneut synchronisiert.\n%{path}"
+    clear_cache_action: Leeren
     image_files: "Bilddateicache: %{error}"
     google_credentials: "Auf die Google-Kalender-Zugangsdaten im Schlüsselbund des Systems kann nicht zugegriffen werden"
     poisoned: "Datenbanksperre beschädigt"

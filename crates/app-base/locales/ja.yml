@@ -2605,7 +2605,7 @@ errors:
     database: "データベースのエラー: %{error}"
     data_directory: "データ ディレクトリ %{path} を作成できません: %{error}"
     no_data_directory: "利用できるプラットフォームのデータ ディレクトリがありません"
-    schema_too_new: "データベースのスキーマ バージョン %{found} は、このビルドがサポートするバージョン (%{supported}) より新しいです"
+    schema_too_new: "%{name} のデータベース スキーマ バージョン %{found} は、このビルドがサポートするバージョン (%{supported}) より新しいです"
     image_files: "画像ファイルのキャッシュ: %{error}"
     google_credentials: "OS のキーリングにある Google カレンダーの資格情報にアクセスできません"
     poisoned: "データベースのロックが壊れています"

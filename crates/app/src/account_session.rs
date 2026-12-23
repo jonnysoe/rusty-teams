@@ -47,6 +47,12 @@ pub struct AccountSession {
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
+#[derive(Debug)]
+pub struct CacheOpenError {
+    pub path: PathBuf,
+    pub source: store::Error,
+}
+
 /// The session's backend events on their way into the window's `AppState`.
 pub struct SessionEvents {
     receiver: mpsc::UnboundedReceiver<BackendEvent>,
@@ -62,7 +68,7 @@ pub struct SessionEvents {
 
 impl AccountSession {
     /// Reads the account's context and orgs and opens its cache. Nothing connects yet.
-    pub fn open(account: Account, arguments: &Arguments) -> AccountSession {
+    pub fn open(account: Account, arguments: &Arguments) -> Result<AccountSession, CacheOpenError> {
         // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
         // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
         // for an email before opening any browser/backend.
@@ -155,9 +161,9 @@ impl AccountSession {
                 };
                 data_path(&account, &file)
             });
-            open_store(&path)
+            open_store(&path).map_err(|source| CacheOpenError { path, source })?
         };
-        AccountSession {
+        Ok(AccountSession {
             account,
             mode,
             store: Arc::new(store),
@@ -174,7 +180,7 @@ impl AccountSession {
             #[cfg(windows)]
             task_dialog_host: None,
             events: None,
-        }
+        })
     }
 
     /// Starts the sign-in browser and the backend. Not while the demo runs or the cold-start
@@ -421,14 +427,38 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-pub(crate) fn open_store(path: &Path) -> Store {
+pub(crate) fn open_store(path: &Path) -> Result<Store, store::Error> {
+    open_store_with(path, Store::open)
+}
+
+pub(crate) fn clear_incompatible_cache(path: &Path) -> std::io::Result<()> {
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let mut shm = path.as_os_str().to_os_string();
+    shm.push("-shm");
+
+    for file in [PathBuf::from(wal), PathBuf::from(shm), path.to_owned()] {
+        match std::fs::remove_file(file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn open_store_with<T>(
+    path: &Path,
+    mut open: impl FnMut(&Path) -> Result<T, store::Error>,
+) -> Result<T, store::Error> {
     for _ in 1..STORE_OPEN_ATTEMPTS {
-        match Store::open(path) {
-            Ok(store) => return store,
+        match open(path) {
+            Ok(store) => return Ok(store),
+            Err(error @ store::Error::SchemaTooNew { .. }) => return Err(error),
             Err(_) => std::thread::sleep(STORE_OPEN_INTERVAL),
         }
     }
-    Store::open(path).expect("cache database")
+    open(path)
 }
 
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
@@ -453,7 +483,9 @@ fn drop_work_profile(account: &Account) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, AccountSession, AppState, Arguments, TeamsContext, user_activity};
+    use super::{
+        Account, AccountSession, AppState, Arguments, TeamsContext, open_store_with, user_activity,
+    };
 
     #[test]
     fn a_demo_session_stays_out_of_the_account_folder_and_starts_no_backend() {
@@ -462,7 +494,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-demo").unwrap();
-        let mut session = AccountSession::open(account.clone(), &arguments);
+        let mut session = AccountSession::open(account.clone(), &arguments).unwrap();
         #[cfg(windows)]
         session.start(&arguments, &user_activity::UserInput::new(), String::new());
         #[cfg(not(windows))]
@@ -487,7 +519,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-database").unwrap();
-        let session = AccountSession::open(account.clone(), &arguments);
+        let session = AccountSession::open(account.clone(), &arguments).unwrap();
         assert_eq!(session.mode.context, TeamsContext::Work);
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());
@@ -496,5 +528,47 @@ mod tests {
         let mut state = AppState::new(session.store.clone(), session.mode);
         session.connect(&mut state);
         assert_eq!(state.database, Some(database));
+    }
+
+    #[test]
+    fn a_schema_too_new_error_is_not_retried() {
+        let mut attempts = 0;
+        let error = match open_store_with::<()>(std::path::Path::new("unused"), |_| {
+            attempts += 1;
+            Err(store::Error::SchemaTooNew {
+                found: 43,
+                supported: 42,
+            })
+        }) {
+            Ok(()) => panic!("a newer cache must not open"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            store::Error::SchemaTooNew {
+                found: 43,
+                supported: 42,
+            }
+        ));
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn clearing_a_cache_removes_only_its_database_and_sqlite_sidecars() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("cache.sqlite3");
+        let wal = database.with_extension("sqlite3-wal");
+        let shm = database.with_extension("sqlite3-shm");
+        let unrelated = folder.path().join("account-context.json");
+        for file in [&database, &wal, &shm, &unrelated] {
+            std::fs::write(file, b"test").unwrap();
+        }
+
+        super::clear_incompatible_cache(&database).unwrap();
+
+        assert!(!database.exists());
+        assert!(!wal.exists());
+        assert!(!shm.exists());
+        assert!(unrelated.exists());
     }
 }

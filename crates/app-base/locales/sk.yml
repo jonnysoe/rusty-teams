@@ -2750,7 +2750,9 @@ errors:
     database: "chyba databázy: %{error}"
     data_directory: "nemožno vytvoriť dátový priečinok %{path}: %{error}"
     no_data_directory: "nie je dostupný dátový priečinok platformy"
-    schema_too_new: "verzia schémy databázy %{found} je novšia, než podporuje toto zostavenie (%{supported})"
+    schema_too_new: "verzia schémy databázy aplikácie %{name} (%{found}) je novšia než verzia podporovaná týmto zostavením (%{supported})"
+    clear_cache_warning: "Vymazaním tejto vyrovnávacej pamäte sa z tohto zariadenia odstránia uložené chaty, koncepty a nastavenia aplikácie. Správy v Teams zostanú vo vašom konte a znova sa zosynchronizujú.\n%{path}"
+    clear_cache_action: Vymazať
     image_files: "vyrovnávacia pamäť obrázkov: %{error}"
     google_credentials: "nemožno získať prístup k prihlasovacím údajom Kalendára Google v systémovej kľúčenke"
     poisoned: "zámok databázy je v chybnom stave"

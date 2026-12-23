@@ -204,6 +204,8 @@ pub struct TitleBar {
     style: StyleRefinement,
     children: SmallVec<[AnyElement; 1]>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
+    show_minimize: bool,
+    show_maximize: bool,
 }
 
 impl TitleBar {
@@ -213,7 +215,16 @@ impl TitleBar {
             style: StyleRefinement::default(),
             children: SmallVec::new(),
             on_close_window: None,
+            show_minimize: true,
+            show_maximize: true,
         }
+    }
+
+    /// Hide minimize and maximize controls while keeping the close control.
+    pub fn close_only_controls(mut self) -> Self {
+        self.show_minimize = false;
+        self.show_maximize = false;
+        self
     }
 
     /// Returns the default title bar options for compatible with the [`crate::TitleBar`].
@@ -487,6 +498,8 @@ struct WindowControls {
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
     /// Linux places buttons on both sides; elsewhere they are all on the right.
     left: bool,
+    show_minimize: bool,
+    show_maximize: bool,
 }
 
 /// The desktop's button order for one side (GNOME's `button-layout`, e.g.
@@ -496,13 +509,15 @@ fn linux_buttons(
     layout: gpui::WindowButtonLayout,
     left: bool,
     supported: gpui::WindowControls,
+    show_minimize: bool,
+    show_maximize: bool,
 ) -> Vec<gpui::WindowButton> {
     let side = if left { layout.left } else { layout.right };
     side.into_iter()
         .flatten()
         .filter(|button| match button {
-            gpui::WindowButton::Minimize => supported.minimize,
-            gpui::WindowButton::Maximize => supported.maximize,
+            gpui::WindowButton::Minimize => show_minimize && supported.minimize,
+            gpui::WindowButton::Maximize => show_maximize && supported.maximize,
             gpui::WindowButton::Close => true,
         })
         .collect()
@@ -545,7 +560,13 @@ impl RenderOnce for WindowControls {
                 .unwrap_or_else(gpui::WindowButtonLayout::linux_default);
             let on_close_window = self.on_close_window;
             let maximized = window.is_maximized();
-            let buttons = linux_buttons(layout, self.left, supported);
+            let buttons = linux_buttons(
+                layout,
+                self.left,
+                supported,
+                self.show_minimize,
+                self.show_maximize,
+            );
             return h_flex()
                 .id(id)
                 .items_center()
@@ -579,10 +600,10 @@ impl RenderOnce for WindowControls {
                 .items_center()
                 .flex_shrink_0()
                 .h_full()
-                .when(supported.minimize, |this| {
+                .when(supported.minimize && self.show_minimize, |this| {
                     this.child(ControlIcon::minimize())
                 })
-                .when(supported.maximize, |this| {
+                .when(supported.maximize && self.show_maximize, |this| {
                     this.child(if window.is_maximized() {
                         ControlIcon::restore()
                     } else {
@@ -682,6 +703,8 @@ impl RenderOnce for TitleBar {
                     this.child(WindowControls {
                         on_close_window: self.on_close_window.clone(),
                         left: true,
+                        show_minimize: self.show_minimize,
+                        show_maximize: self.show_maximize,
                     })
                 })
                 .child(
@@ -716,6 +739,8 @@ impl RenderOnce for TitleBar {
                 .child(WindowControls {
                     on_close_window: self.on_close_window,
                     left: false,
+                    show_minimize: self.show_minimize,
+                    show_maximize: self.show_maximize,
                 }),
         )
     }
@@ -759,17 +784,25 @@ mod tests {
             minimize: true,
             window_menu: true,
         };
-        assert_eq!(linux_buttons(layout, true, all), vec![WindowButton::Close]);
         assert_eq!(
-            linux_buttons(layout, false, all),
+            linux_buttons(layout, true, all, true, true),
+            vec![WindowButton::Close]
+        );
+        assert_eq!(
+            linux_buttons(layout, false, all, true, true),
             vec![WindowButton::Minimize, WindowButton::Maximize]
+        );
+        let close_on_right = WindowButtonLayout::parse(":minimize,maximize,close").unwrap();
+        assert_eq!(
+            linux_buttons(close_on_right, false, all, false, false),
+            vec![WindowButton::Close]
         );
         let tiling = WindowControls {
             maximize: false,
             minimize: false,
             ..all
         };
-        assert!(linux_buttons(layout, false, tiling).is_empty());
+        assert!(linux_buttons(layout, false, tiling, true, true).is_empty());
     }
     use gpui::{Rgba, linear_color_stop, linear_gradient};
 

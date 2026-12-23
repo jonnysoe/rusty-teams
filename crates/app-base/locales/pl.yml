@@ -2750,7 +2750,9 @@ errors:
     database: "błąd bazy danych: %{error}"
     data_directory: "nie można utworzyć katalogu danych %{path}: %{error}"
     no_data_directory: "brak dostępnego katalogu danych platformy"
-    schema_too_new: "wersja schematu bazy danych %{found} jest nowsza niż obsługiwana przez tę kompilację (%{supported})"
+    schema_too_new: "wersja schematu bazy danych aplikacji %{name} (%{found}) jest nowsza niż wersja obsługiwana przez tę kompilację (%{supported})"
+    clear_cache_warning: "Wyczyszczenie tej pamięci podręcznej usunie z tego urządzenia zapisane czaty, wersje robocze i ustawienia aplikacji. Wiadomości w usłudze Teams pozostaną na koncie i zostaną ponownie zsynchronizowane.\n%{path}"
+    clear_cache_action: Wyczyść
     image_files: "pamięć podręczna plików obrazów: %{error}"
     google_credentials: "brak dostępu do danych logowania Kalendarza Google w pęku kluczy systemu"
     poisoned: "blokada bazy danych jest uszkodzona"
