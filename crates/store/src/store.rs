@@ -139,6 +139,15 @@ impl Store {
         }
         let connection = Connection::open(path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
+        // Later feature reads may be the first operations to touch a damaged page.
+        let integrity: String =
+            connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if integrity != "ok" {
+            return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(integrity),
+            )));
+        }
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let mut store = Self::from_connection(connection)?;
         #[cfg(unix)]
@@ -326,6 +335,46 @@ pub(crate) fn json_ids(ids: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::Store;
+
+    #[test]
+    fn opening_a_database_with_a_corrupt_btree_page_returns_a_recoverable_error() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch("CREATE TABLE payload (value TEXT); INSERT INTO payload VALUES ('x');")
+            .unwrap();
+        let root_page: i64 = connection
+            .query_row(
+                "SELECT rootpage FROM sqlite_schema WHERE name = 'payload'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let page_size: i64 = connection
+            .pragma_query_value(None, "page_size", |row| row.get(0))
+            .unwrap();
+        drop(connection);
+
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.seek(SeekFrom::Start(((root_page - 1) * page_size) as u64))
+            .unwrap();
+        file.write_all(&[0]).unwrap();
+        drop(file);
+
+        let error = match Store::open(&path) {
+            Ok(_) => panic!("a corrupt B-tree page must not open"),
+            Err(error) => error,
+        };
+        assert!(error.is_corruption(), "unexpected database error: {error}");
+        assert!(path.is_file(), "detection must preserve the cache");
+    }
 
     #[cfg(unix)]
     #[test]

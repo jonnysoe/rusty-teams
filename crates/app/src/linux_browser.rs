@@ -42,6 +42,12 @@ enum LoginLaunch {
     Shown = 2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoginWindowAction {
+    BringForward,
+    Open(LoginLaunch),
+}
+
 /// The managed sign-in browser of one session and the state of its login window. Clones share
 /// the browser.
 #[derive(Clone)]
@@ -251,7 +257,11 @@ impl BrowserHost {
         }
         let busy = browser.is_busy();
         let current = self.login_launch();
-        let Some(next) = login_launch_decision(current, visible, busy, force) else {
+        let Some(action) = login_window_action(current, visible, busy, force) else {
+            return;
+        };
+        let LoginWindowAction::Open(next) = action else {
+            bring_login_window_forward(browser);
             return;
         };
         if self
@@ -618,9 +628,11 @@ impl BrowserHost {
             };
             match &outcome {
                 Ok(()) => {
-                    host.publish_sign_in(sign_in_after_browser_ready(
-                        supervisor_browser.is_visible_managed(),
-                    ));
+                    let visible = supervisor_browser.is_visible_managed();
+                    host.publish_sign_in(sign_in_after_browser_ready(visible));
+                    if visible {
+                        host.request_login_window(false);
+                    }
                 }
                 Err(error) => {
                     log::warn!("browser launch failed: {error}");
@@ -710,6 +722,7 @@ impl BrowserHost {
                         log::info!("Chrome browser ready on port");
                         host.close_stale_guest_logins(&supervisor_browser);
                         if supervisor_browser.is_visible_managed() {
+                            host.request_login_window(false);
                             host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
                         }
                         supervisor_notify.notify_waiters();
@@ -1308,6 +1321,18 @@ fn login_launch_decision(
         LoginLaunch::Shown if !force => None,
         LoginLaunch::Idle | LoginLaunch::Shown => Some(LoginLaunch::Opening),
     }
+}
+
+fn login_window_action(
+    current: LoginLaunch,
+    visible: bool,
+    busy: bool,
+    force: bool,
+) -> Option<LoginWindowAction> {
+    if visible {
+        return Some(LoginWindowAction::BringForward);
+    }
+    login_launch_decision(current, false, busy, force).map(LoginWindowAction::Open)
 }
 
 /// True when the status has a non-parked tab for either Teams or Personal (ADR 0031): one
@@ -2128,6 +2153,22 @@ mod tests {
         );
         assert_eq!(
             login_launch_decision(LoginLaunch::Idle, false, true, true),
+            None
+        );
+    }
+
+    #[test]
+    fn an_existing_visible_login_window_is_raised_instead_of_relaunched() {
+        assert_eq!(
+            login_window_action(LoginLaunch::Shown, true, false, false),
+            Some(LoginWindowAction::BringForward)
+        );
+        assert_eq!(
+            login_window_action(LoginLaunch::Idle, false, false, false),
+            Some(LoginWindowAction::Open(LoginLaunch::Opening))
+        );
+        assert_eq!(
+            login_window_action(LoginLaunch::Idle, false, true, true),
             None
         );
     }

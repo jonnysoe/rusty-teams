@@ -489,15 +489,11 @@ fn main() {
         Ok(session) => session,
         Err(error) => {
             let account_session::CacheOpenError { path, source } = error;
-            match source {
-                error @ store::Error::SchemaTooNew { .. } => confirm_cache_recovery(path, error),
-                error => {
-                    app_base::diagnostics::record(format!(
-                        "cache database could not be opened: {error}"
-                    ));
-                    std::process::exit(1);
-                }
+            if matches!(&source, store::Error::SchemaTooNew { .. }) || source.is_corruption() {
+                confirm_cache_recovery(path, source);
             }
+            app_base::diagnostics::record(format!("cache database could not be opened: {source}"));
+            std::process::exit(1);
         }
     };
     let store = session.store.clone();

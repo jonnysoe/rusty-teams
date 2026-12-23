@@ -694,6 +694,12 @@ impl Launcher for SystemLauncher {
                 "the browser did not exit after SIGKILL".into(),
             ));
         }
+        if let Some(snap_name) = self.firefox_snap_name() {
+            let Some(pid) = self.managed_firefox_listener_pid(port) else {
+                return Err(BrowserError::PortTaken(port));
+            };
+            return self.signal_firefox_in_snap(&snap_name, &pid, "KILL");
+        }
         crate::process::kill_listener(self.config.platform, port)
     }
 
@@ -705,6 +711,13 @@ impl Launcher for SystemLauncher {
             return Err(BrowserError::Cdp(
                 "the browser did not exit after SIGTERM".into(),
             ));
+        }
+        if let Some(snap_name) = self.firefox_snap_name() {
+            let Some(pid) = self.managed_firefox_listener_pid(port) else {
+                return Err(BrowserError::PortTaken(port));
+            };
+            let now = std::time::Instant::now();
+            return self.stop_snap_firefox(&snap_name, &pid, now, now + crate::process::EXIT_WAIT);
         }
         crate::process::terminate_listener(self.config.platform, port)
     }
@@ -739,7 +752,34 @@ impl Launcher for SystemLauncher {
         term_at: std::time::Instant,
         give_up: std::time::Instant,
     ) -> Result<(), BrowserError> {
-        crate::process::stop_pid(self.config.platform, pid, term_at, give_up)
+        if let Some(snap_name) = self.firefox_snap_name() {
+            return self.stop_snap_firefox(&snap_name, pid, term_at, give_up);
+        }
+        if let Err(error) = crate::process::stop_pid(self.config.platform, pid, term_at, give_up) {
+            let managed_firefox = self.config.engine == Engine::Firefox
+                && crate::process::firefox_profile_holder(
+                    self.config.platform,
+                    &self.config.profile,
+                )
+                .as_deref()
+                    == Some(pid);
+            if !managed_firefox {
+                return Err(error);
+            }
+            log::warn!("managed Firefox did not exit after SIGTERM (pid {pid}); sending SIGKILL");
+            if crate::process::firefox_profile_holder(self.config.platform, &self.config.profile)
+                .as_deref()
+                != Some(pid)
+            {
+                log::warn!(
+                    "managed Firefox process changed before SIGKILL on port {}",
+                    self.config.port
+                );
+                return Err(error);
+            }
+            return crate::process::kill_pid(self.config.platform, pid);
+        }
+        Ok(())
     }
 
     fn alive(&self, pid: u32) -> bool {
@@ -760,6 +800,139 @@ impl Launcher for SystemLauncher {
 }
 
 impl SystemLauncher {
+    fn firefox_snap_name(&self) -> Option<String> {
+        if self.config.platform != Platform::Linux || self.config.engine != Engine::Firefox {
+            return None;
+        }
+        self.config
+            .executable()
+            .ok()
+            .and_then(|executable| crate::config::snap_browser(&executable))
+    }
+
+    fn managed_firefox_listener_pid(&self, port: u16) -> Option<String> {
+        let pid =
+            crate::process::firefox_profile_holder(self.config.platform, &self.config.profile)?;
+        (crate::process::firefox_debug_port(self.config.platform, &pid) == Some(port))
+            .then_some(pid)
+    }
+
+    fn signal_firefox_in_snap(
+        &self,
+        snap_name: &str,
+        pid: &str,
+        signal: &str,
+    ) -> Result<(), BrowserError> {
+        use std::io::Write;
+
+        if !matches!(signal, "TERM" | "KILL")
+            || !snap_name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            || pid.is_empty()
+            || !pid.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(BrowserError::Cdp(
+                "invalid confined Firefox signal target".into(),
+            ));
+        }
+        let mut command = crate::host::command("snap");
+        command
+            .args(["run", "--shell", snap_name])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let script = format!(
+            "kill -{signal} {pid}; signal_status=$?; printf 'rusty-teams-signal-status=%s\\n' \"$signal_status\"; exit 0\\n"
+        );
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| BrowserError::Cdp("Snap shell has no input pipe".into()))?
+            .write_all(script.as_bytes())?;
+        let output = child.wait_with_output()?;
+        let signal_status = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("rusty-teams-signal-status="))
+            .and_then(|status| status.parse::<i32>().ok());
+        if signal_status == Some(0) {
+            Ok(())
+        } else {
+            Err(BrowserError::Cdp(format!(
+                "Snap-confined SIG{signal} failed (shell status {:?}, signal status {signal_status:?})",
+                output.status.code()
+            )))
+        }
+    }
+
+    fn snap_pid_exited_by(
+        &self,
+        pid: &str,
+        deadline: std::time::Instant,
+    ) -> Result<bool, BrowserError> {
+        loop {
+            let alive = crate::host::command("kill")
+                .args(["-0", pid])
+                .output()?
+                .status
+                .success();
+            if !alive {
+                return Ok(true);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn stop_snap_firefox(
+        &self,
+        snap_name: &str,
+        pid: &str,
+        term_at: std::time::Instant,
+        give_up: std::time::Instant,
+    ) -> Result<(), BrowserError> {
+        if crate::process::firefox_profile_holder(self.config.platform, &self.config.profile)
+            .as_deref()
+            != Some(pid)
+        {
+            return Err(BrowserError::Cdp(
+                "Firefox PID no longer matches the managed profile".into(),
+            ));
+        }
+        while std::time::Instant::now() < term_at {
+            if self.snap_pid_exited_by(pid, std::time::Instant::now())? {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.signal_firefox_in_snap(snap_name, pid, "TERM")?;
+        if self.snap_pid_exited_by(pid, give_up)? {
+            return Ok(());
+        }
+        if crate::process::firefox_profile_holder(self.config.platform, &self.config.profile)
+            .as_deref()
+            != Some(pid)
+        {
+            return Err(BrowserError::Cdp(
+                "Firefox PID changed before confined SIGKILL".into(),
+            ));
+        }
+        log::warn!(
+            "managed Snap Firefox did not exit after SIGTERM (pid {pid}); sending confined SIGKILL"
+        );
+        self.signal_firefox_in_snap(snap_name, pid, "KILL")?;
+        if self.snap_pid_exited_by(pid, std::time::Instant::now() + crate::process::EXIT_WAIT)? {
+            Ok(())
+        } else {
+            Err(BrowserError::Cdp(format!(
+                "managed Firefox pid {pid} remained after confined SIGKILL"
+            )))
+        }
+    }
+
     /// A Firefox that closed its debugging port but still holds the profile: give it a moment
     /// to finish writing cookies, then SIGTERM. A browser that still listens on its own port
     /// is this session's and is stopped through BiDi, never here. Another program on that
@@ -785,11 +958,14 @@ impl SystemLauncher {
             _ => return Ok(()),
         }
         let now = std::time::Instant::now();
-        if crate::process::stop_pid(platform, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
+        if Launcher::stop_pid(self, &pid, now, now + crate::process::EXIT_WAIT).is_ok() {
             return Ok(());
         }
         match crate::process::firefox_profile_holder(platform, &self.config.profile) {
-            Some(still) if still == pid => crate::process::kill_pid(platform, &pid),
+            Some(still) if still == pid => match self.firefox_snap_name() {
+                Some(snap_name) => self.signal_firefox_in_snap(&snap_name, &pid, "KILL"),
+                None => crate::process::kill_pid(platform, &pid),
+            },
             _ => Ok(()),
         }
     }

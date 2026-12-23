@@ -20,3 +20,48 @@ pub enum Error {
     #[error("database lock poisoned")]
     Poisoned,
 }
+
+impl Error {
+    pub fn is_corruption(&self) -> bool {
+        matches!(
+            self,
+            Error::Sqlite(rusqlite::Error::SqliteFailure(code, _))
+                if matches!(
+                    code.code,
+                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+                )
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn identifies_corrupt_or_unrecognized_sqlite_databases() {
+        for code in [rusqlite::ffi::SQLITE_CORRUPT, rusqlite::ffi::SQLITE_NOTADB] {
+            let error = Error::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ));
+            assert!(error.is_corruption());
+        }
+    }
+
+    #[test]
+    fn does_not_classify_other_sqlite_errors_as_corruption() {
+        let error = Error::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        ));
+        assert!(!error.is_corruption());
+        assert!(
+            !Error::SchemaTooNew {
+                found: 43,
+                supported: 42,
+            }
+            .is_corruption()
+        );
+    }
+}

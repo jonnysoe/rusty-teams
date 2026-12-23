@@ -1565,26 +1565,29 @@ impl Browser {
             let asked_at = std::time::Instant::now();
             // NOTE: https://w3c.github.io/webdriver-bidi/#command-browser-close closes the
             // connections in parallel with the answer, so a dropped connection still means a quit.
-            let asked =
+            let (asked, close_outcome) =
                 match tokio::time::timeout(QUIT_ANSWER, crate::bidi_transport::quit(bidi)).await {
-                    Ok(Ok(())) => true,
-                    Ok(Err(BrowserError::SessionTaken(_) | BrowserError::NoBrowser(_))) => false,
+                    Ok(Ok(())) => (true, "accepted"),
+                    Ok(Err(BrowserError::SessionTaken(_) | BrowserError::NoBrowser(_))) => {
+                        (false, "no active session")
+                    }
                     Ok(Err(error)) => {
                         log::info!("browser.close: {error}");
-                        true
+                        (true, "request error")
                     }
                     Err(_) => {
                         log::warn!("browser.close got no answer within {QUIT_ANSWER:?}");
-                        true
+                        (true, "timed out")
                     }
                 };
+            log::info!("browser.close outcome on port {port}: {close_outcome}");
             let term_at = if asked {
                 asked_at + QUIT_GRACE
             } else {
                 asked_at
             };
             let give_up = asked_at + crate::process::EXIT_WAIT;
-            let _ = tokio::task::spawn_blocking(move || match pid {
+            let stopped = tokio::task::spawn_blocking(move || match pid {
                 Some(pid) => launcher.stop_pid(&pid, term_at, give_up),
                 None => {
                     std::thread::sleep(
@@ -1594,6 +1597,17 @@ impl Browser {
                 }
             })
             .await;
+            match stopped {
+                Ok(Ok(())) => {
+                    log::info!("managed browser stop request completed on port {port}")
+                }
+                Ok(Err(error)) => {
+                    log::warn!("managed browser process did not stop on port {port}: {error}")
+                }
+                Err(error) => {
+                    log::warn!("managed browser stop task failed on port {port}: {error}")
+                }
+            }
         } else if let Some(devtools) = self.devtools()
             && devtools.answers().await
         {
@@ -1681,6 +1695,12 @@ impl Browser {
         }
         self.forget_owner();
         if self.alive().await {
+            log::warn!(
+                "managed browser still answers on port {} after {}s (engine {:?}, kill_fallback={kill_fallback})",
+                self.inner.config.port,
+                timeouts.stop.as_secs(),
+                self.inner.config.engine
+            );
             return Err(BrowserError::StopTimeout {
                 port: self.inner.config.port,
                 seconds: timeouts.stop.as_secs(),

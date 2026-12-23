@@ -454,7 +454,11 @@ fn open_store_with<T>(
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match open(path) {
             Ok(store) => return Ok(store),
-            Err(error @ store::Error::SchemaTooNew { .. }) => return Err(error),
+            Err(error)
+                if matches!(error, store::Error::SchemaTooNew { .. }) || error.is_corruption() =>
+            {
+                return Err(error);
+            }
             Err(_) => std::thread::sleep(STORE_OPEN_INTERVAL),
         }
     }
@@ -551,6 +555,26 @@ mod tests {
             }
         ));
         assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn a_corrupt_database_is_returned_immediately_for_recovery() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("cache.sqlite3");
+        std::fs::write(&database, b"not a SQLite database").unwrap();
+        let started = std::time::Instant::now();
+
+        let error = match super::open_store(&database) {
+            Ok(_) => panic!("a malformed SQLite file must not open"),
+            Err(error) => error,
+        };
+
+        assert!(error.is_corruption(), "unexpected database error: {error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "corruption recovery waited through the database retry window"
+        );
+        assert!(database.is_file(), "detection must preserve the cache");
     }
 
     #[test]
