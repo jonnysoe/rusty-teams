@@ -272,6 +272,26 @@ fn ctrl_tab_switches_chats_also_while_typing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn alt_arrows_navigate_chat_history_while_the_composer_is_focused(cx: &mut TestAppContext) {
+    registered(cx);
+    for (keys, label) in [
+        ("alt-left", "Go back in chat history"),
+        ("alt-right", "Go forward in chat history"),
+    ] {
+        assert_eq!(
+            bound_action(cx, keys, &["AppShell"]),
+            Some(action_for(label)),
+            "{keys}"
+        );
+        assert_eq!(
+            bound_action(cx, keys, &["AppShell", "Composer", "Input"]),
+            Some(action_for(label)),
+            "{keys} while the composer is focused"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn zoom_keys_match_teams_and_leave_the_composer_subscript_alone(cx: &mut TestAppContext) {
     registered(cx);
     for (keys, label) in [

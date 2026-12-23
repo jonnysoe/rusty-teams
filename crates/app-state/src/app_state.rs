@@ -22,6 +22,7 @@ use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
 use crate::message_actions::{ForwardSource, SavedSet};
+use crate::navigation_history::ChatNavigationHistory;
 use crate::notice::Notice;
 use crate::notify::LateArrivals;
 use crate::profile_state::{ProfileCache, ProfileRequest};
@@ -188,6 +189,7 @@ pub struct AppState {
     work_read_marks: crate::read_receipt::WorkReadMarks,
     pub sidebar: Sidebar,
     pub selection: Option<Selection>,
+    chat_navigation_history: ChatNavigationHistory,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
@@ -518,6 +520,7 @@ impl AppState {
             work_read_marks: Default::default(),
             sidebar,
             selection: None,
+            chat_navigation_history: ChatNavigationHistory::default(),
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
@@ -2155,26 +2158,73 @@ impl AppState {
     }
 
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.apply_selection(Some(selection), true, cx);
+    }
+
+    pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self.chat_navigation_history.back(self.selection.as_ref()) else {
+            return;
+        };
+        self.apply_selection(Some(selection), false, cx);
+    }
+
+    pub fn can_navigate_back(&self) -> bool {
+        self.chat_navigation_history.can_go_back()
+    }
+
+    pub fn navigate_forward(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self
+            .chat_navigation_history
+            .forward(self.selection.as_ref())
+        else {
+            return;
+        };
+        self.apply_selection(Some(selection), false, cx);
+    }
+
+    pub fn can_navigate_forward(&self) -> bool {
+        self.chat_navigation_history.can_go_forward()
+    }
+
+    pub(crate) fn forget_chat_navigation(&mut self, conversation_id: &str) {
+        self.chat_navigation_history
+            .forget_conversation(conversation_id);
+    }
+
+    fn apply_selection(
+        &mut self,
+        selection: Option<Selection>,
+        record_history: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_prejoin(cx);
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
         let left_page = self.close_pages();
-        if !was_drafting && self.selection.as_ref() == Some(&selection) {
+        if !was_drafting && self.selection == selection {
             if left_page {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
             }
             return;
         }
-        let conversation_id = selection.conversation_id().to_owned();
-        self.selection = Some(selection);
+        if record_history {
+            self.chat_navigation_history
+                .record_departure(self.selection.as_ref());
+        }
+        let conversation_id = selection
+            .as_ref()
+            .map(|selection| selection.conversation_id().to_owned());
+        self.selection = selection;
         self.keep_unread = None;
         self.forward_selection = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
-        self.refresh_live_meeting(&conversation_id, cx);
-        self.refresh_language_stamps(&conversation_id, cx);
-        self.refresh_partner_absence(&conversation_id, cx);
+        if let Some(conversation_id) = conversation_id {
+            self.refresh_live_meeting(&conversation_id, cx);
+            self.refresh_language_stamps(&conversation_id, cx);
+            self.refresh_partner_absence(&conversation_id, cx);
+        }
     }
 
     fn apply_typing(&mut self, event: TypingEvent, cx: &mut Context<Self>) {
@@ -2994,6 +3044,49 @@ mod tests {
     use crate::backend::{BackendEvent, ConnectionState};
     use crate::data::Person;
     use store::Sidebar;
+
+    #[gpui_kit::test]
+    fn chat_selection_history_stops_at_the_first_selection(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let first = Selection::Chat("first".into());
+        let second = Selection::Chat("second".into());
+        let third = Selection::Channel("third".into());
+
+        app.update(cx, |state, cx| {
+            assert!(!state.can_navigate_back());
+            assert!(!state.can_navigate_forward());
+            state.select(first.clone(), cx);
+            assert!(!state.can_navigate_back());
+            assert!(!state.can_navigate_forward());
+            state.select(first.clone(), cx);
+            state.select(second.clone(), cx);
+            assert!(state.can_navigate_back());
+            assert!(!state.can_navigate_forward());
+            state.select(third.clone(), cx);
+
+            state.navigate_back(cx);
+            assert_eq!(state.selection, Some(second.clone()));
+            assert!(state.can_navigate_back());
+            assert!(state.can_navigate_forward());
+            state.navigate_back(cx);
+            assert_eq!(state.selection, Some(first.clone()));
+            assert!(!state.can_navigate_back());
+            assert!(state.can_navigate_forward());
+            state.navigate_back(cx);
+            assert_eq!(state.selection, Some(first.clone()));
+
+            state.navigate_forward(cx);
+            assert_eq!(state.selection, Some(second));
+            assert!(state.can_navigate_back());
+            assert!(state.can_navigate_forward());
+            state.navigate_forward(cx);
+            assert_eq!(state.selection, Some(third));
+            assert!(state.can_navigate_back());
+            assert!(!state.can_navigate_forward());
+        });
+    }
 
     #[tokio::test]
     async fn a_section_change_fails_when_teams_refuses_it_or_the_save_is_dropped() {

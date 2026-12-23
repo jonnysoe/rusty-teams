@@ -1450,6 +1450,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtra elenco chat: solo chat non lette"
     find_in_chat: Trova nella chat
     full_screen: Schermo intero
+    go_back_in_chat_history: Indietro nella cronologia chat
+    go_forward_in_chat_history: Avanti nella cronologia chat
     go_to_a_specific_chat_or_channel: Vai a una chat o un canale specifico
     go_to_compose_box: Vai alla casella di composizione
     go_to_next_unread_conversation: Vai alla conversazione non letta successiva

@@ -2,7 +2,8 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{TitleBar, h_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Disableable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -19,6 +20,9 @@ const SEARCH_MIN_WIDTH: f32 = 240.;
 const SEARCH_MIN_VISIBLE_WIDTH: f32 = 36.;
 const SEARCH_HEIGHT: f32 = 32.;
 const SEARCH_GAP: f32 = 8.;
+const NAVIGATION_BUTTON_SIZE: f32 = 32.;
+const NAVIGATION_BUTTON_GAP: f32 = 4.;
+const NAVIGATION_WIDTH: f32 = NAVIGATION_BUTTON_SIZE * 2. + NAVIGATION_BUTTON_GAP;
 const SHORTCUT_MIN_WIDTH: f32 = 200.;
 const SHORTCUT_HINT: &str = "Ctrl K";
 const APP_ICON_SIZE: f32 = 18.;
@@ -132,10 +136,83 @@ pub fn update_button(
     )
 }
 
+type TitleBarClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub struct TitleBarNavigation {
+    can_go_back: bool,
+    can_go_forward: bool,
+    on_back: TitleBarClick,
+    on_forward: TitleBarClick,
+}
+
+impl TitleBarNavigation {
+    pub fn new(
+        can_go_back: bool,
+        on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        can_go_forward: bool,
+        on_forward: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            can_go_back,
+            can_go_forward,
+            on_back: Box::new(on_back),
+            on_forward: Box::new(on_forward),
+        }
+    }
+
+    fn render(self, left: f32) -> impl IntoElement {
+        h_flex()
+            .id("title-history-navigation")
+            .debug_selector(|| "shell/title-bar/navigation".into())
+            .occlude()
+            .absolute()
+            .top(px((TITLE_BAR_HEIGHT - NAVIGATION_BUTTON_SIZE) / 2.))
+            .left(px(left))
+            .h(px(NAVIGATION_BUTTON_SIZE))
+            .gap(px(NAVIGATION_BUTTON_GAP))
+            .child(
+                div()
+                    .debug_selector(|| "shell/title-bar/navigation/back".into())
+                    .flex_none()
+                    .child(
+                        Button::new("title-history-back")
+                            .ghost()
+                            .compact()
+                            .size(px(NAVIGATION_BUTTON_SIZE))
+                            .icon(IconName::ArrowLeft)
+                            .disabled(!self.can_go_back)
+                            .tooltip(tr("shortcuts.label.go_back_in_chat_history"))
+                            .on_click(self.on_back),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "shell/title-bar/navigation/forward".into())
+                    .flex_none()
+                    .child(
+                        Button::new("title-history-forward")
+                            .ghost()
+                            .compact()
+                            .size(px(NAVIGATION_BUTTON_SIZE))
+                            .icon(IconName::ArrowRight)
+                            .disabled(!self.can_go_forward)
+                            .tooltip(tr("shortcuts.label.go_forward_in_chat_history"))
+                            .on_click(self.on_forward),
+                    ),
+            )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SearchSpan {
     left: f32,
     width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SearchLayout {
+    navigation_left: f32,
+    search: SearchSpan,
 }
 
 fn search_span(window_width: f32, leading_end: f32, trailing_start: f32) -> Option<SearchSpan> {
@@ -152,6 +229,18 @@ fn search_span(window_width: f32, leading_end: f32, trailing_start: f32) -> Opti
     Some(SearchSpan { left, width })
 }
 
+fn search_layout(window_width: f32, leading_end: f32, trailing_start: f32) -> Option<SearchLayout> {
+    let search = search_span(
+        window_width,
+        leading_end + NAVIGATION_WIDTH + SEARCH_GAP,
+        trailing_start,
+    )?;
+    Some(SearchLayout {
+        navigation_left: search.left - NAVIGATION_WIDTH - SEARCH_GAP,
+        search,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Reserved {
     leading_end: f32,
@@ -165,6 +254,7 @@ struct TitleBarRow {
     account: Option<SharedString>,
     mode_label: Option<String>,
     controls: Vec<AnyElement>,
+    navigation: TitleBarNavigation,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
@@ -179,6 +269,7 @@ pub fn render_title_bar(
     account: Option<SharedString>,
     mode_label: Option<String>,
     controls: impl IntoIterator<Item = AnyElement>,
+    navigation: TitleBarNavigation,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -188,6 +279,7 @@ pub fn render_title_bar(
         account,
         mode_label,
         controls: controls.into_iter().collect(),
+        navigation,
         on_search: Box::new(on_search),
         on_close: Rc::new(on_close),
     }
@@ -251,8 +343,8 @@ impl RenderOnce for TitleBarRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let reserved = window.use_keyed_state("title-bar-reserved", cx, |_, _| None::<Reserved>);
         let window_width = f32::from(window.viewport_size().width);
-        let span = (*reserved.read(cx)).and_then(|reserved| {
-            search_span(
+        let layout = (*reserved.read(cx)).and_then(|reserved| {
+            search_layout(
                 window_width,
                 reserved.leading_end,
                 window_width - reserved.trailing_from_right,
@@ -326,14 +418,23 @@ impl RenderOnce for TitleBarRow {
             .border_b_0()
             .bg(theme::background())
             .child(row);
-        let on_search = self.on_search;
+        let overlays = layout
+            .map(|layout| {
+                vec![
+                    self.navigation
+                        .render(layout.navigation_left)
+                        .into_any_element(),
+                    search_box(layout.search, self.on_search).into_any_element(),
+                ]
+            })
+            .unwrap_or_default();
         div()
             .debug_selector(|| "shell/title-bar".into())
             .relative()
             .flex_none()
             .w_full()
             .child(bar)
-            .children(span.map(|span| search_box(span, on_search)))
+            .children(overlays)
     }
 }
 
@@ -350,19 +451,22 @@ mod tests {
     };
 
     use super::{
-        AppIcon, SEARCH_MIN_WIDTH, SEARCH_WIDTH, UpdateStatus, render_title_bar, search_span,
-        update_button,
+        AppIcon, NAVIGATION_WIDTH, SEARCH_GAP, SEARCH_MIN_WIDTH, SEARCH_WIDTH, TitleBarNavigation,
+        UpdateStatus, render_title_bar, search_layout, search_span, update_button,
     };
 
     struct CaptionHarness {
         caption: Rc<RefCell<Option<Hitbox>>>,
         restarts: Rc<Cell<usize>>,
+        navigation_clicks: Rc<Cell<(usize, usize)>>,
     }
 
     impl Render for CaptionHarness {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             let caption = self.caption.clone();
             let restarts = self.restarts.clone();
+            let back_clicks = self.navigation_clicks.clone();
+            let forward_clicks = self.navigation_clicks.clone();
             let own = div()
                 .debug_selector(|| "shell/title-bar/own-status".into())
                 .child(Button::new("own").ghost().size(px(32.)).child("O"))
@@ -391,6 +495,18 @@ mod tests {
                     ]
                     .into_iter()
                     .flatten(),
+                    TitleBarNavigation::new(
+                        false,
+                        move |_, _, _| {
+                            let (back, forward) = back_clicks.get();
+                            back_clicks.set((back + 1, forward));
+                        },
+                        true,
+                        move |_, _, _| {
+                            let (back, forward) = forward_clicks.get();
+                            forward_clicks.set((back, forward + 1));
+                        },
+                    ),
                     |_, _, _| {},
                     |_, _, _| {},
                 ))
@@ -403,10 +519,16 @@ mod tests {
         cx.update(crate::theme::apply);
         let caption = Rc::new(RefCell::new(None));
         let restarts = Rc::new(Cell::new(0));
+        let navigation_clicks = Rc::new(Cell::new((0, 0)));
         let (_, window_cx) = cx.add_window_view({
             let caption = caption.clone();
             let restarts = restarts.clone();
-            move |_, _| CaptionHarness { caption, restarts }
+            let navigation_clicks = navigation_clicks.clone();
+            move |_, _| CaptionHarness {
+                caption,
+                restarts,
+                navigation_clicks,
+            }
         });
         window_cx.simulate_resize(size(px(1280.), px(800.)));
         for _ in 0..2 {
@@ -416,6 +538,7 @@ mod tests {
         for (selector, caption_expected) in [
             ("shell/title-bar/update", false),
             ("shell/title-bar/own-status", false),
+            ("shell/title-bar/navigation", false),
             ("shell/title-bar/search", false),
             ("shell/title-bar/leading", true),
             ("shell/title-bar/account-pill", true),
@@ -441,6 +564,17 @@ mod tests {
             .expect("update button rendered");
         window_cx.simulate_click(update.center(), Modifiers::default());
         assert_eq!(restarts.get(), 1);
+
+        let back = window_cx
+            .debug_bounds("shell/title-bar/navigation/back")
+            .expect("back button rendered");
+        let forward = window_cx
+            .debug_bounds("shell/title-bar/navigation/forward")
+            .expect("forward button rendered");
+        window_cx.simulate_click(back.center(), Modifiers::default());
+        assert_eq!(navigation_clicks.get(), (0, 0));
+        window_cx.simulate_click(forward.center(), Modifiers::default());
+        assert_eq!(navigation_clicks.get(), (0, 1));
     }
 
     #[test]
@@ -465,5 +599,25 @@ mod tests {
         let span = search_span(640., 200., 400.).expect("visible");
         assert_eq!((span.left, span.width), (208., 184.));
         assert_eq!(search_span(640., 300., 340.), None);
+    }
+
+    #[test]
+    fn history_buttons_stay_immediately_left_of_centered_search() {
+        let layout = search_layout(1280., 200., 1080.).expect("visible");
+        assert_eq!(
+            layout.search.left - (layout.navigation_left + NAVIGATION_WIDTH),
+            SEARCH_GAP
+        );
+        assert_eq!(layout.search.left + layout.search.width / 2., 640.);
+        assert_eq!(layout.search.width, SEARCH_WIDTH);
+    }
+
+    #[test]
+    fn history_buttons_reduce_search_before_the_group_shifts() {
+        let layout = search_layout(800., 200., 580.).expect("visible");
+        assert_eq!(layout.search.width, SEARCH_MIN_WIDTH);
+        assert_eq!(layout.search.left, 284.);
+        assert!(layout.navigation_left >= 208.);
+        assert_eq!(search_layout(640., 300., 340.), None);
     }
 }

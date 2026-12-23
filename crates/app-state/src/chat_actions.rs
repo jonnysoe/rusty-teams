@@ -512,11 +512,16 @@ impl AppState {
         let _ = self.store.remove_chats(&[chat_id.to_owned()]);
         self.reload_sidebar(cx);
         if was_selected {
-            self.leave_removed_selection(next, cx);
+            self.leave_removed_selection(chat_id, next, cx);
         }
     }
 
-    pub(crate) fn leave_removed_selection(&mut self, next: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn leave_removed_selection(
+        &mut self,
+        removed_id: &str,
+        next: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         match next {
             Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
@@ -526,6 +531,7 @@ impl AppState {
                 cx.notify();
             }
         }
+        self.forget_chat_navigation(removed_id);
     }
 
     fn restore_chat_locally(&mut self, chat: &ChatRecord, cx: &mut Context<Self>) {

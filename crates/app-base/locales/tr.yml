@@ -1450,6 +1450,8 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: Sohbet listesini yalnızca okunmamış sohbetlere göre filtrele
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    go_back_in_chat_history: Sohbet geçmişinde geri git
+    go_forward_in_chat_history: Sohbet geçmişinde ileri git
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: Yazma kutusuna git
     go_to_next_unread_conversation: Sonraki okunmamış konuşmaya git

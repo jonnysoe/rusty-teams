@@ -104,10 +104,22 @@ impl AppState {
             .as_deref()
             .filter(|_| removed)
             .and_then(|chat_id| self.next_chat_after(chat_id));
+        let removed_ids: Vec<_> = self
+            .sidebar
+            .chats
+            .iter()
+            .filter(|chat| !is_listed(&loaded.sidebar.chats, &chat.id))
+            .map(|chat| chat.id.clone())
+            .collect();
         self.adopt_loaded_sidebar(loaded, cx);
         self.warm_recent_chats();
         if removed {
-            self.leave_removed_selection(next, cx);
+            if let Some(removed_id) = selected.as_deref() {
+                self.leave_removed_selection(removed_id, next, cx);
+            }
+        }
+        for removed_id in removed_ids {
+            self.forget_chat_navigation(&removed_id);
         }
         self.open_pending_link(cx);
     }

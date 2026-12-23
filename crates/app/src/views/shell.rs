@@ -31,11 +31,11 @@ use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
 use super::shortcuts::{
     ClearChatFilters, DeclineCall, FilterMeetingChats, FilterMutedChats, FilterNonMeetingChats,
-    FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest,
-    NextConversation, OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab,
-    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat,
-    PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall,
-    ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
+    FilterUnreadChats, FindInChat, GoBack, GoForward, HangUpCall, JoinMeetingFromToast,
+    JumpToLastReadOrNewest, NextConversation, OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab,
+    OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings,
+    PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall,
+    StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
     push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
@@ -44,7 +44,7 @@ use super::splash::{self, Phase, Splash, StartupFacts};
 use super::status_menu::{own_status_button, settings_more_button};
 use super::status_message_dialog::{StatusMessageDialog, StatusMessageDialogEvent};
 use super::switcher::{Switcher, SwitcherEvent, candidates_from};
-use super::title_bar::{mode_label, render_title_bar, update_button};
+use super::title_bar::{TitleBarNavigation, mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
@@ -1697,6 +1697,19 @@ impl Render for AppShell {
             ]
             .into_iter()
             .flatten(),
+            TitleBarNavigation::new(
+                state.can_navigate_back(),
+                cx.listener(|this, _, window, cx| {
+                    this.close_lightbox(window, cx);
+                    this.state.update(cx, |state, cx| state.navigate_back(cx));
+                }),
+                state.can_navigate_forward(),
+                cx.listener(|this, _, window, cx| {
+                    this.close_lightbox(window, cx);
+                    this.state
+                        .update(cx, |state, cx| state.navigate_forward(cx));
+                }),
+            ),
             cx.listener(|this, _, window, cx| this.toggle_switcher("", window, cx)),
             cx.listener(|this, _, window, cx| {
                 if this.may_close(window, cx) {
@@ -1841,6 +1854,15 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.select_adjacent(Step::Next, cx));
+            }))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                this.close_lightbox(window, cx);
+                this.state.update(cx, |state, cx| state.navigate_back(cx));
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                this.close_lightbox(window, cx);
+                this.state
+                    .update(cx, |state, cx| state.navigate_forward(cx));
             }))
             .on_action(cx.listener(|this, _: &DeclineCall, _, cx| {
                 this.state
