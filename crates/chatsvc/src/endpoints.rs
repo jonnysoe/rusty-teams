@@ -423,9 +423,12 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
     ]
     .into_iter()
     .filter_map(str_field)
-    .find_map(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
-    .map(|url| strip_suffix_ci(&url, "/api/v1/teams"))
-    .map(|url| strip_suffix_ci(&url, "/api/v1"));
+    .find_map(|raw| {
+        let url = clean_service_url(raw, &CHATSVC_SERVICE_HOSTS)?;
+        let url = strip_suffix_ci(&url, "/api/v1/teams");
+        let url = strip_suffix_ci(&url, "/api/v1");
+        extract_region_after(&url, "/api/csa/").map(|_| url)
+    });
 
     let chatsvc = ["chatServiceAfd", "chatService"]
         .into_iter()
@@ -630,7 +633,7 @@ fn extract_region_after(raw: &str, marker: &str) -> Option<String> {
     let url = Url::parse(raw).ok()?;
     let rest = url.path().strip_prefix(marker)?;
     let segment = rest.split('/').next()?;
-    // Skip partitioned MT paths like `/api/mt/part/amer-02` where the first segment is `part`.
+    // Partitioned MT paths start with `part`; this helper rejects that marker so callers can fall back.
     if segment.is_empty()
         || segment == "part"
         || !segment
@@ -901,6 +904,34 @@ mod tests {
         );
         assert_eq!(endpoints.csa, "https://teams.microsoft.com/api/csa/gcc");
         assert_eq!(endpoints.chatsvc, "https://gcc.ng.msg.teams.microsoft.com");
+    }
+
+    #[test]
+    fn rejects_teams_and_channels_mt_url_as_csa_and_uses_chatsvc_region() {
+        let endpoints = from_region_gtms(&json!({
+            "chatServiceAggregator": "https://chatsvcagg.teams.microsoft.com",
+            "teamsAndChannelsService": "https://teams.cloud.microsoft/api/mt/part/amer-03",
+            "middleTier": "https://teams.cloud.microsoft/api/mt/part/amer-03",
+            "chatServiceAfd": "https://teams.cloud.microsoft/api/chatsvc/amer",
+            "chatService": "https://amer.ng.msg.teams.microsoft.com",
+            "presenceUPS": "https://teams.cloud.microsoft/ups/noam/",
+            "unifiedPresence": "https://noam.presence.teams.microsoft.com/"
+        }))
+        .unwrap();
+
+        assert_eq!(endpoints.csa, "https://teams.cloud.microsoft/api/csa/amer");
+    }
+
+    #[test]
+    fn skips_non_csa_direct_candidate_and_uses_later_valid_csa_field() {
+        let endpoints = from_region_gtms(&json!({
+            "teamsAndChannelsService": "https://teams.cloud.microsoft/api/mt/part/amer-03",
+            "csaAfd": "https://teams.cloud.microsoft/api/csa/gcc/api/v1",
+            "chatServiceAfd": "https://teams.cloud.microsoft/api/chatsvc/amer"
+        }))
+        .unwrap();
+
+        assert_eq!(endpoints.csa, "https://teams.cloud.microsoft/api/csa/gcc");
     }
 
     #[test]
